@@ -178,8 +178,7 @@ Package settings → Change visibility), sinon RunPod ne pourra pas puller l'ima
 
 Tags publiés :
 - push sur `main` : `:latest` et `:sha-<commit-court>` ;
-- tag git `vX.Y.Z` : `:X.Y.Z`, `:X.Y` et `:sha-<commit-court>` (`:latest` suit `main`, pas le
-  dernier tag).
+- tag git `vX.Y.Z` : `:X.Y.Z` et `:X.Y` (`:latest` et `:sha-…` suivent `main`, pas les tags).
 
 C'est directement la valeur à mettre dans `IMAGE` de `deploy/.env` : `:X.Y.Z` pour une image
 figée, `:X.Y` pour suivre les correctifs, `:latest` pour suivre `main`.
