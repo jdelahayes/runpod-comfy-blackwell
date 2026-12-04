@@ -2,9 +2,10 @@
 """Crée le volume qui stockera modèles, custom nodes et réglages (persiste entre les pods).
 À lancer une seule fois. Le VOLUME_ID est écrit dans deploy/.env.
 
-VOLUME_TYPE=global (défaut) : volume global, sans taille fixe (facturé à l'usage) ni datacenter ;
-le pod peut tourner n'importe où. VOLUME_TYPE=network : network volume de VOLUME_SIZE_GB Go dans
-DATA_CENTER_ID ; le pod devra être créé dans ce même datacenter.
+VOLUME_TYPE=network (défaut) : network volume de VOLUME_SIZE_GB Go dans DATA_CENTER_ID ; le pod
+devra être créé dans ce même datacenter. VOLUME_TYPE=global : volume global, sans taille fixe
+(facturé à l'usage) ni datacenter, mais lent (stockage objet : petits fichiers, fichiers absents
+et lecture des modèles, voir env.example) ; déconseillé.
 """
 import lib
 
@@ -23,7 +24,7 @@ def main():
                          "pour en créer un, ou renseigne l'ID d'un volume existant.")
 
     name = f"{lib.require_env('POD_NAME')}-models"
-    kind = lib.get_env("VOLUME_TYPE", "global")
+    kind = lib.get_env("VOLUME_TYPE", "network")
     if kind == "global":
         print(f">> Création du volume global '{name}'")
         out = lib.api("POST", "/global-volumes", {"name": name})

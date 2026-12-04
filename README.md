@@ -225,7 +225,7 @@ cd deploy
 
 ./10-create-or-update-secrets.py  # une seule fois (ou --force après changement d'un token) :
                                   # pousse les tokens et GDRIVE_ZIP_PASSWORD de .env en secrets RunPod
-./01-create-volume.py      # une seule fois : crée le volume (global par défaut, VOLUME_TYPE)
+./01-create-volume.py      # une seule fois : crée le volume (network par défaut, VOLUME_TYPE)
 ./02-start-pod.py          # crée le pod (image + GPU + volume monté)
 ./07-sync-profiles.py      # optionnel : le pod installe déjà COMFY_PROFILES au démarrage ;
                             # list / show / sync <profil> : voir la section Profils ci-dessus
