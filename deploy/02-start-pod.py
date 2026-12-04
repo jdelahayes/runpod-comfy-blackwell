@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Crée le pod ComfyUI/MiniMax H3 sur une RTX PRO 6000, avec le Network Volume monté.
+"""Crée le pod ComfyUI/MiniMax H3 sur une RTX PRO 6000, avec le volume (global ou network) monté.
 Une fois le pod créé, attend que les ports HTTP exposés répondent vraiment (pas juste que
 SSH soit joignable) avant d'afficher leurs URLs publiques.
 """
@@ -10,7 +10,7 @@ import urllib.request
 
 import lib
 
-PORTS = "8188/http,8888/http,22/tcp"
+PORTS = ["8188/http", "8888/http", "22/tcp"]
 
 
 def check_url(url, timeout=5):
@@ -42,9 +42,7 @@ def build_env_payload():
 
 def main():
     lib.setup()
-    volume_id = lib.require_env(
-        "VOLUME_ID", "Lance 01-create-volume.py avant celui-ci, ou renseigne VOLUME_ID dans .env"
-    )
+    mounts, volume_label = lib.volume_mounts()
     # 1 h : au premier démarrage sur un volume vide, le pod télécharge les profils (plusieurs
     # dizaines de Go) avant de lancer ComfyUI. On s'arrête dès que les URLs répondent.
     url_wait_timeout = int(lib.get_env("URL_WAIT_TIMEOUT", "3600"))
@@ -56,23 +54,27 @@ def main():
     min_cuda = lib.get_env("MIN_CUDA_VERSION", "13.0")
     env_payload = build_env_payload()
 
-    print(f">> Création du pod '{pod_name}' ({gpu_id}, CUDA hôte >= {min_cuda})")
-    out = lib.runpodctl_json(
-        "pod", "create",
-        "--name", pod_name,
-        "--image", lib.require_env("IMAGE"),
-        "--gpu-id", gpu_id,
-        "--gpu-count", "1",
-        "--min-cuda-version", min_cuda,
-        "--container-disk-in-gb", lib.require_env("CONTAINER_DISK_GB"),
-        "--network-volume-id", volume_id,
-        "--volume-mount-path", lib.require_env("VOLUME_MOUNT_PATH"),
-        "--ports", PORTS,
-        "--env", json.dumps(env_payload),
-        "--wait",
-    )
+    print(f">> Création du pod '{pod_name}' ({gpu_id}, CUDA hôte >= {min_cuda}, volume {volume_label})")
+    body = {
+        "name": pod_name,
+        "image": lib.require_env("IMAGE"),
+        "gpu": {"id": gpu_id, "count": 1, "minCudaVersion": min_cuda},
+        "disk": int(lib.require_env("CONTAINER_DISK_GB")),
+        "mounts": mounts,
+        "ports": PORTS,
+        "env": env_payload,
+        "startSsh": True,
+        # JupyterLab est lancé par entrypoint.sh (JUPYTER_TOKEN), pas par RunPod.
+        "startJupyter": False,
+    }
+    # Un volume global n'impose pas de datacenter : POD_DATA_CENTER_IDS (optionnel, séparés par
+    # des virgules) restreint le placement ; un network volume impose déjà le sien.
+    if lib.get_env("POD_DATA_CENTER_IDS"):
+        body["dataCenterIds"] = [d.strip() for d in lib.get_env("POD_DATA_CENTER_IDS").split(",") if d.strip()]
+    out = lib.api("POST", "/pods", body) or {}
 
-    print(json.dumps(out, ensure_ascii=False))
+    print(json.dumps({k: out.get(k) for k in ("id", "name", "status", "dataCenterId", "cudaVersion")},
+                     ensure_ascii=False))
 
     new_id = out.get("id")
     if not new_id:
@@ -83,9 +85,9 @@ def main():
     lib.save_env_var("POD_ID", new_id)
     print(f">> POD_ID={new_id} enregistré dans deploy/.env")
 
-    # --wait n'attend que SSH, pas ces ports HTTP : on poll donc chaque URL proxy RunPod
+    # La création rend la main tout de suite : on poll chaque URL proxy RunPod
     # (https://<pod-id>-<port>.proxy.runpod.net) jusqu'à ce qu'elle réponde vraiment.
-    http_ports = [p.split("/")[0] for p in PORTS.split(",") if p.endswith("/http")]
+    http_ports = [p.split("/")[0] for p in PORTS if p.endswith("/http")]
     if not http_ports:
         print(">> Aucun port HTTP exposé, rien à attendre.")
         return

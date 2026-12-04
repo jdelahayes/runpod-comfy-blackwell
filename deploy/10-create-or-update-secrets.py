@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Crée les secrets RunPod référencés par le template et le pod ({{ RUNPOD_SECRET_<nom> }}) à partir
 des tokens de deploy/.env : HF_TOKEN -> hf_token, CIVITAI_TOKEN -> civitai_token,
-JUPYTER_TOKEN -> jupyter_token, GDRIVE_ZIP_PASSWORD -> gdrive_zip_password. Un secret déjà présent est conservé, sauf avec --force qui le
-remplace par la valeur de .env (l'API ne permet ni de relire ni de modifier la valeur d'un
-secret : --force le supprime puis le recrée, en gardant sa description).
+JUPYTER_TOKEN -> jupyter_token, GDRIVE_ZIP_PASSWORD -> gdrive_zip_password. Un secret déjà présent
+est conservé, sauf avec --force qui remplace sa valeur par celle de .env (sa description est
+gardée ; l'API ne permet pas de relire la valeur d'un secret).
 """
 import sys
 
@@ -21,8 +21,7 @@ def main():
     lib.setup()
     force = "--force" in sys.argv[1:]
 
-    data = lib.runpod_graphql("{ myself { secrets { id name description } } }")
-    existing = {s["name"]: s for s in data["myself"]["secrets"] or []}
+    existing = {s["name"]: s for s in (lib.api("GET", "/account/secrets") or {}).get("secrets") or []}
 
     for var, name in SECRETS.items():
         value = lib.get_env(var)
@@ -38,22 +37,15 @@ def main():
                 )
             continue
 
-        secret_input = {"name": name, "value": value}
         if secret:
             if not force:
                 print(f">> [{name}] existe déjà, conservé (relance avec --force pour le remplacer par {var})")
                 continue
-            if secret.get("description"):
-                secret_input["description"] = secret["description"]
-            lib.runpod_graphql("mutation($id: ID!) { secretDelete(id: $id) }", {"id": secret["id"]})
+            lib.api("PATCH", f"/account/secrets/{secret['id']}", {"value": value})
             action = "remplacé"
         else:
+            lib.api("POST", "/account/secrets", {"name": name, "value": value})
             action = "créé"
-
-        lib.runpod_graphql(
-            "mutation($input: SecretCreateInput!) { secretCreate(input: $input) { id } }",
-            {"input": secret_input},
-        )
         print(f">> [{name}] {action} depuis {var}")
 
 

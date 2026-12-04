@@ -7,7 +7,7 @@ démarrage du pod (voir [Profils d'utilisation](#profils-dutilisation)).
 
 Aucun poids de modèle dans l'image. Les modèles vivent sur un **Network Volume RunPod**
 persistant, montés au démarrage du pod — l'image reste petite (quelques Go) et le pod
-démarre vite, à chaque fois. Voir `deploy/` pour tout le cycle de vie via `runpodctl`.
+démarre vite, à chaque fois. Voir `deploy/` pour tout le cycle de vie via l'API RunPod.
 
 ## Architecture
 
@@ -95,7 +95,7 @@ Spécificités du pod :
 
 Après une synchronisation à chaud, les nouveaux modèles apparaissent dans ComfyUI dès qu'on
 rafraîchit la page (touche R). Les nouveaux custom nodes nécessitent un redémarrage de ComfyUI
-(`runpodctl pod restart <pod-id>`). Pour qu'un profil soit installé à chaque nouveau pod,
+(bouton **Restart** du pod dans la console RunPod). Pour qu'un profil soit installé à chaque nouveau pod,
 ajoute-le à `COMFY_PROFILES` dans `.env`, puis relance `09-create-or-update-template.py` si tu
 passes par le template.
 
@@ -194,7 +194,9 @@ dans le label `comfyui.version` de l'image.
 
 ## Lancer un pod avec le CLI RunPod
 
-Prérequis : [`runpodctl`](https://github.com/runpod/runpodctl) installé et une clé API RunPod.
+Prérequis : une clé API RunPod. Les scripts appellent directement l'API REST v2
+(`https://api.runpod.io/v2`), sans `runpodctl` (dont la version 2.x appelle encore
+`rest.runpod.io/v1`, qui n'existe plus).
 
 Les scripts de `deploy/` sont en Python 3, bibliothèque standard uniquement (aucune dépendance à
 installer). Ils lisent et écrivent tous `deploy/.env`.
@@ -207,7 +209,7 @@ RunPod `hf_token`, `civitai_token`, `jupyter_token` et `gdrive_zip_password`. `0
 ensuite référence (`{{ RUNPOD_SECRET_hf_token }}`, etc.), et RunPod substitue les valeurs au
 démarrage du pod. Dans le pod, ils sont persistés dans `/etc/environment` pour toute session SSH
 ultérieure. Un secret déjà présent est conservé ; `--force` le remplace par la valeur de `.env`
-(l'API RunPod ne permet pas de modifier un secret : il est supprimé puis recréé). `HF_TOKEN`
+(sa description est gardée). `HF_TOKEN`
 n'est pas obligatoire pour les dépôts publics utilisés ici, mais évite le rate-limit anonyme et
 sera nécessaire si un dépôt devient gated.
 
@@ -223,7 +225,7 @@ cd deploy
 
 ./10-create-or-update-secrets.py  # une seule fois (ou --force après changement d'un token) :
                                   # pousse les tokens et GDRIVE_ZIP_PASSWORD de .env en secrets RunPod
-./01-create-volume.py      # une seule fois : crée le Network Volume (250 Go par défaut)
+./01-create-volume.py      # une seule fois : crée le volume (global par défaut, VOLUME_TYPE)
 ./02-start-pod.py          # crée le pod (image + GPU + volume monté)
 ./07-sync-profiles.py      # optionnel : le pod installe déjà COMFY_PROFILES au démarrage ;
                             # list / show / sync <profil> : voir la section Profils ci-dessus
@@ -237,7 +239,7 @@ cd deploy
 
 `02-start-pod.py` affiche l'URL publique de ComfyUI et JupyterLab
 (`https://<pod-id>-8188.proxy.runpod.net` et `-8888-`) dès qu'elles répondent vraiment (pas
-juste à la création du pod : `--wait` n'attend que SSH, pas le démarrage des services). Timeout
+juste à la création du pod, qui rend la main avant le démarrage des services). Timeout
 par défaut 1 h (`URL_WAIT_TIMEOUT`), pour laisser le temps au premier téléchargement des profils sur un volume vide ; les URLs restent
 aussi visibles dans l'onglet **Connect** de la console RunPod à tout moment.
 
@@ -255,7 +257,7 @@ un wildcard `*`.
 ### Template RunPod (optionnel)
 
 `./09-create-or-update-template.py` crée un template RunPod (image + ports + env + disque),
-réutilisable depuis le dashboard RunPod ou avec `runpodctl pod create --template-id <id>`, sans
+réutilisable depuis le dashboard RunPod (volume choisi au déploiement), sans
 avoir à rappeler tous les flags à chaque fois. Idempotent : relancé, il retrouve le template par
 `TEMPLATE_NAME` (ou par `TEMPLATE_ID` s'il est déjà connu dans `.env`) et le met à jour au lieu
 d'en recréer un nouveau — pratique après un `git push` qui republie une nouvelle version de
@@ -266,14 +268,13 @@ Les tokens n'apparaissent jamais en clair dans le template : `HF_TOKEN`, `CIVITA
 `{{ RUNPOD_SECRET_hf_token }}`, `{{ RUNPOD_SECRET_civitai_token }}`,
 `{{ RUNPOD_SECRET_jupyter_token }}` et `{{ RUNPOD_SECRET_gdrive_zip_password }}`, créés par
 `./10-create-or-update-secrets.py` (voir plus haut) ou à la main dans le dashboard RunPod
-(**Settings → Secrets**). Les ports exposés y sont libellés
-« ComfyUI » (8188), « Jupyter Lab » (8888) et « SSH » (22).
+(**Settings → Secrets**). Ports exposés : 8188 (ComfyUI), 8888 (JupyterLab) et 22 (SSH).
 
 ```bash
 ./09-create-or-update-template.py
 ```
 
-Vérifie la chaîne exacte du GPU sur ton compte avec `runpodctl gpu list | grep -i 6000`
+Vérifie la chaîne exacte du GPU sur ton compte avec `./00-check-gpu-availability.py US-KS-2 6000`
 avant le premier lancement (le nom peut varier légèrement selon les régions/offres).
 
 ## Notes Blackwell

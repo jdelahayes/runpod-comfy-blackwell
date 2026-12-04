@@ -10,12 +10,10 @@ def main():
     lib.setup()
     pod_id = lib.require_env("POD_ID", "Aucun POD_ID dans .env")
 
-    # `runpodctl ssh connect` est déprécié ; `ssh info` le remplace mais ne se connecte pas
-    # elle-même (juste les infos), donc on exécute nous-mêmes la commande ssh retournée.
-    info = lib.runpodctl_json("ssh", "info", pod_id)
-    ssh_cmd = info.get("ssh_command", "")
+    # Commande ssh fournie par l'API (connexion directe, sinon par le proxy RunPod).
+    ssh_cmd = lib.ssh_command(pod_id)
     if not ssh_cmd:
-        raise SystemExit("!! Impossible de récupérer la commande SSH (runpodctl ssh info).")
+        raise SystemExit("!! Pas d'accès SSH au pod pour l'instant (port 22 pas encore publié ?).")
 
     print(f">> {ssh_cmd}")
     argv = shlex.split(ssh_cmd)

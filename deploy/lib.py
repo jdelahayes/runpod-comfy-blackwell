@@ -1,11 +1,11 @@
-"""Utilitaires partagés par les scripts deploy/*.py.
+"""Utilitaires partagés par les scripts deploy/*.py : deploy/.env et API REST v2 de RunPod
+(https://api.runpod.io/v2).
 
-Bibliothèque standard uniquement : aucune dépendance externe à installer.
+Bibliothèque standard uniquement : ni runpodctl ni dépendance externe à installer (runpodctl 2.x
+appelle encore rest.runpod.io/v1, qui n'existe plus).
 """
 import json
 import os
-import shutil
-import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -51,30 +51,10 @@ def require_env(key, hint=None):
     return value
 
 
-def check_runpodctl():
-    if shutil.which("runpodctl") is None:
-        sys.exit("!! runpodctl introuvable. Installe-le : https://github.com/runpod/runpodctl")
-
-
 def setup():
     """À appeler en tout début de chaque script."""
     load_env()
-    check_runpodctl()
     require_env("RUNPOD_API_KEY")
-
-
-def runpodctl(*args):
-    """Exécute `runpodctl <args>`, retourne stdout (str). Quitte le script en cas d'échec."""
-    cmd = ["runpodctl", *args]
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        sys.exit(f"!! Échec : {' '.join(cmd)}\n{result.stderr}")
-    return result.stdout
-
-
-def runpodctl_json(*args):
-    """Comme runpodctl(), mais ajoute `-o json` et parse la sortie."""
-    return json.loads(runpodctl(*args, "-o", "json"))
 
 
 def save_env_var(key, value):
@@ -93,27 +73,97 @@ def save_env_var(key, value):
         f.truncate()
 
 
-def runpod_graphql(query, variables=None):
-    """Appelle l'API GraphQL RunPod (pour ce que runpodctl ne couvre pas, ex. les secrets).
-    Les valeurs passent par `variables`, jamais interpolées dans la requête. Retourne `data`,
-    quitte le script en cas d'erreur."""
-    body = json.dumps({"query": query, "variables": variables or {}}).encode()
+API = "https://api.runpod.io/v2"
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def api(method, path, body=None, check=True):
+    """Appel de l'API REST v2. Retourne le JSON de la réponse (None si vide). En cas d'erreur :
+    quitte le script, ou lève ApiError avec check=False. Les valeurs passent par le corps JSON,
+    jamais interpolées ailleurs."""
     req = urllib.request.Request(
-        "https://api.runpod.io/graphql",
-        data=body,
+        API + path, method=method,
+        data=None if body is None else json.dumps(body).encode(),
         headers={
-            "Content-Type": "application/json",
             "Authorization": f"Bearer {require_env('RUNPOD_API_KEY')}",
+            "Content-Type": "application/json",
             # Cloudflare (devant api.runpod.io) rejette le User-Agent par défaut de urllib
             # (erreur 1010) : on en fournit un explicite.
             "User-Agent": "runpod-comfy-deploy",
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            payload = json.load(resp)
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = resp.read()
     except urllib.error.HTTPError as e:
-        sys.exit(f"!! Échec de l'appel GraphQL RunPod (HTTP {e.code}) : {e.read().decode(errors='replace')}")
-    if payload.get("errors"):
-        sys.exit(f"!! Erreur GraphQL RunPod : {json.dumps(payload['errors'], ensure_ascii=False)}")
-    return payload["data"]
+        detail = e.read().decode(errors="replace")
+        try:
+            err = json.loads(detail)
+            detail = "; ".join(filter(None, [err.get("detail"), *(err.get("errors") or [])])) or detail
+        except (json.JSONDecodeError, AttributeError):
+            pass
+        if not check:
+            raise ApiError(e.code, detail) from None
+        sys.exit(f"!! API RunPod : {method} {path} -> HTTP {e.code} : {detail}")
+    except OSError as e:
+        if not check:
+            raise ApiError(None, str(e)) from None
+        sys.exit(f"!! API RunPod injoignable ({method} {path}) : {e}")
+    return json.loads(data) if data else None
+
+
+def find_volume(volume_id):
+    """(type, volume) de VOLUME_ID : "global" (volume global, sans datacenter) ou "network"
+    (network volume, lié à un datacenter). None s'il n'existe pas."""
+    for kind, key in (("global", "global-volumes"), ("network", "network-volumes")):
+        try:
+            return kind, api("GET", f"/{key}/{volume_id}", check=False)
+        except ApiError as e:
+            if e.status != 404:
+                sys.exit(f"!! API RunPod : volume {volume_id} : {e}")
+    return None
+
+
+def list_volumes():
+    volumes = [("global", v) for v in (api("GET", "/global-volumes") or {}).get("globalVolumes") or []]
+    volumes += [("network", v) for v in (api("GET", "/network-volumes") or {}).get("networkVolumes") or []]
+    return volumes
+
+
+def volume_mounts():
+    """Montage de VOLUME_ID sur VOLUME_MOUNT_PATH, pour la création d'un pod : mounts.global ou
+    mounts.network selon le type du volume. Quitte avec la liste des volumes du compte si
+    VOLUME_ID est vide ou inconnu."""
+    volume_id = get_env("VOLUME_ID")
+    found = find_volume(volume_id) if volume_id else None
+    if not found:
+        listing = "\n".join(f"   - {v['id']} : {v.get('name', '')} ({kind})"
+                            for kind, v in list_volumes()) or "   (aucun : lance 01-create-volume.py)"
+        sys.exit(f"!! {'VOLUME_ID ' + volume_id + ' introuvable' if volume_id else 'VOLUME_ID vide'}"
+                 f" dans deploy/.env. Volumes du compte :\n{listing}")
+    kind, volume = found
+    mount = {"volumeId": volume_id, "path": require_env("VOLUME_MOUNT_PATH")}
+    return {kind: [mount]}, f"{kind} {volume.get('name') or volume_id}"
+
+
+def get_pod(pod_id):
+    return api("GET", f"/pods/{pod_id}") or {}
+
+
+def ssh_command(pod_id, need_command=False):
+    """Commande ssh du pod : connexion directe (port 22 publié, tout ssh possible), sinon par le
+    proxy RunPod (shell interactif seulement : pas de commande à distance, d'où need_command).
+    None si le pod n'est pas joignable en SSH."""
+    pod = get_pod(pod_id)
+    if pod.get("status") != "RUNNING":
+        sys.exit(f"!! Pod {pod_id} : statut {pod.get('status', '?')}, pas RUNNING.")
+    ssh = pod.get("ssh") or {}
+    for kind in ("direct",) if need_command else ("direct", "proxy"):
+        if ssh.get(kind) and ssh[kind].get("command"):
+            return ssh[kind]["command"]
+    return None

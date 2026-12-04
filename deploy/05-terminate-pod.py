@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Supprime définitivement le pod (le disque conteneur est perdu ; le Network Volume survit)."""
+"""Supprime définitivement le pod (le disque conteneur est perdu ; le volume survit)."""
 import lib
 
 
@@ -13,9 +13,9 @@ def main():
         print("Annulé.")
         return
 
-    lib.runpodctl("pod", "delete", pod_id)
+    lib.api("DELETE", f"/pods/{pod_id}")
     lib.save_env_var("POD_ID", "")
-    print(f">> Pod supprimé. Le Network Volume ({lib.get_env('VOLUME_ID')}) est conservé.")
+    print(f">> Pod supprimé. Le volume ({lib.get_env('VOLUME_ID')}) est conservé.")
 
 
 if __name__ == "__main__":

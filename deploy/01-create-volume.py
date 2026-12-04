@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""Crée le Network Volume qui stockera les modèles MiniMax H3 (persiste entre les pods).
+"""Crée le volume qui stockera modèles, custom nodes et réglages (persiste entre les pods).
 À lancer une seule fois. Le VOLUME_ID est écrit dans deploy/.env.
+
+VOLUME_TYPE=global (défaut) : volume global, sans taille fixe (facturé à l'usage) ni datacenter ;
+le pod peut tourner n'importe où. VOLUME_TYPE=network : network volume de VOLUME_SIZE_GB Go dans
+DATA_CENTER_ID ; le pod devra être créé dans ce même datacenter.
 """
 import lib
 
@@ -8,24 +12,31 @@ import lib
 def main():
     lib.setup()
 
-    if lib.get_env("VOLUME_ID"):
-        print(f">> VOLUME_ID déjà défini ({lib.get_env('VOLUME_ID')}) dans .env, rien à faire.")
-        return
+    volume_id = lib.get_env("VOLUME_ID")
+    if volume_id:
+        found = lib.find_volume(volume_id)
+        if found:
+            kind, volume = found
+            print(f">> VOLUME_ID déjà défini dans .env : volume {kind} {volume.get('name') or volume_id}, rien à faire.")
+            return
+        raise SystemExit(f"!! VOLUME_ID={volume_id} dans .env ne correspond à aucun volume : vide-le "
+                         "pour en créer un, ou renseigne l'ID d'un volume existant.")
 
     name = f"{lib.require_env('POD_NAME')}-models"
-    size = lib.require_env("VOLUME_SIZE_GB")
-    dc = lib.require_env("DATA_CENTER_ID")
-
-    print(f">> Création du volume '{name}' ({size} Go, {dc})")
-    out = lib.runpodctl_json(
-        "network-volume", "create",
-        "--name", name,
-        "--size", size,
-        "--data-center-id", dc,
-    )
+    kind = lib.get_env("VOLUME_TYPE", "global")
+    if kind == "global":
+        print(f">> Création du volume global '{name}'")
+        out = lib.api("POST", "/global-volumes", {"name": name})
+    elif kind == "network":
+        size = int(lib.require_env("VOLUME_SIZE_GB"))
+        dc = lib.require_env("DATA_CENTER_ID")
+        print(f">> Création du network volume '{name}' ({size} Go, {dc})")
+        out = lib.api("POST", "/network-volumes", {"name": name, "size": size, "dataCenter": dc})
+    else:
+        raise SystemExit(f"!! VOLUME_TYPE={kind} : global ou network attendu.")
     print(out)
 
-    new_id = out.get("id")
+    new_id = (out or {}).get("id")
     if not new_id:
         raise SystemExit(
             "!! Impossible d'extraire l'ID du volume depuis la sortie ci-dessus. "
@@ -34,7 +45,8 @@ def main():
 
     lib.save_env_var("VOLUME_ID", new_id)
     print(f">> VOLUME_ID={new_id} enregistré dans deploy/.env")
-    print(f">> Important : ton pod devra être créé dans le MÊME data-center ({dc}) que ce volume.")
+    if kind == "network":
+        print(f">> Important : ton pod devra être créé dans le MÊME data-center ({dc}) que ce volume.")
 
 
 if __name__ == "__main__":

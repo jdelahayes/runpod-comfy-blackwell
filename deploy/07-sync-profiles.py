@@ -30,12 +30,10 @@ def main():
         )
         args = ["sync", profiles]
 
-    # `runpodctl ssh connect` est déprécié ; `ssh info` le remplace mais ne se connecte pas
-    # elle-même (juste les infos), donc on exécute nous-mêmes la commande ssh retournée.
-    info = lib.runpodctl_json("ssh", "info", pod_id)
-    ssh_cmd = info.get("ssh_command", "")
+    # Connexion directe (port 22 publié) : le proxy SSH de RunPod n'exécute pas de commande.
+    ssh_cmd = lib.ssh_command(pod_id, need_command=True)
     if not ssh_cmd:
-        print("!! Impossible de récupérer la commande SSH automatiquement (runpodctl ssh info).", file=sys.stderr)
+        print("!! Pas de connexion SSH directe au pod (port 22 pas encore publié ?).", file=sys.stderr)
         print("   Lance ./06-ssh.py, connecte-toi, puis exécute manuellement :", file=sys.stderr)
         print(f"   /opt/scripts/comfy_profiles.py {' '.join(args)}", file=sys.stderr)
         sys.exit(1)
@@ -54,7 +52,7 @@ def main():
 
     if args[0] == "sync":
         print(">> Nouveaux modèles : visibles dans ComfyUI après un rafraîchissement de la page (touche R).")
-        print(f"   Nouveaux custom nodes : nécessitent de redémarrer ComfyUI (runpodctl pod restart {pod_id}).")
+        print(f"   Nouveaux custom nodes : nécessitent de redémarrer ComfyUI (bouton Restart du pod dans la console RunPod).")
 
 
 if __name__ == "__main__":

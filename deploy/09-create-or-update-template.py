@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Crée le template RunPod s'il n'existe pas encore (recherché par nom parmi tes templates),
 ou le met à jour sinon. Un template RunPod regroupe image + ports + env + disque, réutilisable
-depuis le dashboard RunPod ou via `runpodctl pod create --template-id <id>`.
+depuis le dashboard RunPod. Le volume n'en fait pas partie (un template ne monte pas de volume
+global ni de network volume) : il se choisit au déploiement, monté sur VOLUME_MOUNT_PATH.
 """
 import json
 
 import lib
 
-PORTS = "8188/http,8888/http,22/tcp"
-PORT_LABELS = "8188=ComfyUI,8888=Jupyter Lab,22=SSH"
+PORTS = ["8188/http", "8888/http", "22/tcp"]
 
 
 def build_env_payload():
@@ -28,9 +28,8 @@ def build_env_payload():
 
 
 def find_template_id(name):
-    templates = lib.runpodctl_json("template", "list", "--type", "user", "--limit", "100")
-    for t in templates:
-        if t.get("name") == name:
+    for t in (lib.api("GET", "/templates") or {}).get("templates") or []:
+        if t.get("name") == name and not t.get("public"):
             return t["id"]
     return None
 
@@ -38,8 +37,17 @@ def find_template_id(name):
 def main():
     lib.setup()
     template_name = lib.require_env("TEMPLATE_NAME")
-    env_payload = build_env_payload()
-    env_json = json.dumps(env_payload)
+    body = {
+        "name": template_name,
+        "image": lib.require_env("IMAGE"),
+        "category": "NVIDIA",
+        "disk": int(lib.require_env("CONTAINER_DISK_GB")),
+        "ports": PORTS,
+        "env": build_env_payload(),
+        "startSsh": True,
+        # JupyterLab est lancé par entrypoint.sh (JUPYTER_TOKEN), pas par RunPod.
+        "startJupyter": False,
+    }
 
     # On repart de TEMPLATE_ID si déjà connu (évite une recherche par nom, plus rapide et sans
     # ambiguïté en cas d'homonymes) ; sinon on cherche parmi les templates existants.
@@ -50,31 +58,15 @@ def main():
 
     if template_id:
         print(f">> Mise à jour du template existant ({template_id})")
-        out = lib.runpodctl_json(
-            "template", "update", template_id,
-            "--image", lib.require_env("IMAGE"),
-            "--container-disk-in-gb", lib.require_env("CONTAINER_DISK_GB"),
-            "--ports", PORTS,
-            "--port-labels", PORT_LABELS,
-            "--env", env_json,
-        )
+        out = lib.api("PATCH", f"/templates/{template_id}", body)
     else:
         print(f">> Aucun template '{template_name}' trouvé, création")
-        out = lib.runpodctl_json(
-            "template", "create",
-            "--name", template_name,
-            "--image", lib.require_env("IMAGE"),
-            "--container-disk-in-gb", lib.require_env("CONTAINER_DISK_GB"),
-            "--volume-in-gb", lib.require_env("VOLUME_SIZE_GB"),
-            "--volume-mount-path", lib.require_env("VOLUME_MOUNT_PATH"),
-            "--ports", PORTS,
-            "--port-labels", PORT_LABELS,
-            "--env", env_json,
-        )
+        out = lib.api("POST", "/templates", {**body, "serverless": False, "public": False})
 
-    print(json.dumps(out, ensure_ascii=False))
+    print(json.dumps({k: (out or {}).get(k) for k in ("id", "name", "image", "disk", "ports")},
+                     ensure_ascii=False))
 
-    new_id = out.get("id")
+    new_id = (out or {}).get("id") or template_id
     if not new_id:
         raise SystemExit(
             "!! Impossible d'extraire l'ID du template depuis la sortie ci-dessus. "
@@ -84,11 +76,8 @@ def main():
     lib.save_env_var("TEMPLATE_ID", new_id)
     lib.save_env_var("TEMPLATE_NAME", template_name)
     print(f">> TEMPLATE_ID={new_id} enregistré dans deploy/.env")
-    gpu_id = lib.get_env("GPU_ID", "")
-    print(
-        f'>> Utilisable via : runpodctl pod create --template-id {new_id} '
-        f'--gpu-id "{gpu_id}" --network-volume-id "$VOLUME_ID"'
-    )
+    print(f">> Utilisable depuis la console RunPod (Deploy, template '{template_name}', GPU "
+          f"{lib.get_env('GPU_ID')}), avec le volume monté sur {lib.get_env('VOLUME_MOUNT_PATH', '/runpod-volume')}.")
 
 
 if __name__ == "__main__":
