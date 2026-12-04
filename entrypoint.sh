@@ -46,13 +46,14 @@ setup_ssh() {
 # Le contenu local éventuel (ex. models/configs/*.yaml ou input/example.png livrés par ComfyUI)
 # est d'abord copié sur le volume, sans écraser l'existant. Les fichiers vides "put_*_here" et
 # les liens symboliques (ancien schéma : un lien par sous-dossier de models/) sont ignorés.
+# Ni droits ni dates conservés (pas de cp -a) : un volume global RunPod refuse chmod et utime.
 link_to_volume() {
   local local_dir="$1" volume_dir="$2"
   [[ -L "$local_dir" ]] && return
   mkdir -p "$volume_dir"
   if [[ -d "$local_dir" ]]; then
     find "$local_dir" -mindepth 1 -maxdepth 1 ! -name 'put_*_here' ! -type l \
-      -exec cp -a --update=none {} "${volume_dir}/" \;
+      -exec cp -r --update=none --no-preserve=mode,ownership,timestamps {} "${volume_dir}/" \;
     find "$volume_dir" -mindepth 2 -maxdepth 2 -type f -empty -name 'put_*_here' -delete
     rm -rf "$local_dir"
   fi
@@ -126,6 +127,17 @@ PY
 # Network Volume quand il y en a un (hors de COMFY_PROFILES_NODES_STORE : ce n'est pas un node
 # géré par les profils), puis lié dans custom_nodes/ et en /opt/scripts. Si GitHub est
 # injoignable, la copie déjà présente sert telle quelle.
+# git init + git remote add, écrits sans git : un volume global RunPod refuse chmod, or git
+# recopie les droits de .git/config sur config.lock à chaque modification de sa config, donc
+# git init et git clone y échouent. fetch et checkout, eux, n'ont pas besoin de chmod.
+init_repo() {
+  local dir="$1" url="$2" git_dir="$1/.git"
+  mkdir -p "${git_dir}/objects/info" "${git_dir}/objects/pack" "${git_dir}/refs/heads" "${git_dir}/refs/tags"
+  echo 'ref: refs/heads/main' > "${git_dir}/HEAD"
+  printf '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n[remote "origin"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' \
+    "$url" > "${git_dir}/config"
+}
+
 install_profiles_plugin() {
   local repo="${COMFYUI_PROFILES_REPO:-https://github.com/jdelahayes/comfyui-profiles.git}"
   local ref="${COMFYUI_PROFILES_REF:-latest}"
@@ -150,7 +162,9 @@ install_profiles_plugin() {
       fi
     else
       rm -rf "${dest}.tmp"
-      if timeout 120 git -c advice.detachedHead=false clone -q --depth 1 --branch "$ref" "$repo" "${dest}.tmp"; then
+      init_repo "${dest}.tmp" "$repo"
+      if timeout 120 git -C "${dest}.tmp" fetch -q --depth 1 origin "$ref" \
+         && git -C "${dest}.tmp" checkout -q -f --detach FETCH_HEAD; then
         rm -rf "$dest"
         mv "${dest}.tmp" "$dest"
       else
