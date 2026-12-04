@@ -195,13 +195,18 @@ install_profiles_plugin() {
     return 0
   fi
   # Clone superficiel : le tag récupéré par fetch n'est pas toujours une référence locale.
-  echo ">> comfyui-profiles ${ref:-(copie existante)} : $(git -C "$dest" log -1 --format='%h %s' 2>/dev/null)"
+  echo ">> comfyui-profiles ${ref:-(copie existante)} : $(git -C "$dest" log -1 --format='%h %s' 2>&1)"
   # Un vrai dossier à cet endroit (image d'avant ce mécanisme) : ln y créerait le lien dedans.
   local link="${COMFY_HOME}/custom_nodes/comfyui-profiles"
   [[ -d "$link" && ! -L "$link" ]] && rm -rf "$link"
   ln -sfn "$dest" "$link"
+  # Un lanceur plutôt qu'un lien : sur un volume global RunPod, le script n'a pas le bit
+  # d'exécution (chmod refusé). rm d'abord : écrire à travers l'ancien lien écraserait le script.
   mkdir -p /opt/scripts
-  ln -sfn "${dest}/comfy_profiles.py" /opt/scripts/comfy_profiles.py
+  rm -f /opt/scripts/comfy_profiles.py
+  printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$(command -v python)" "${dest}/comfy_profiles.py" \
+    > /opt/scripts/comfy_profiles.py
+  chmod +x /opt/scripts/comfy_profiles.py
 }
 
 # --- JupyterLab (arrière-plan, lancé avant le exec final vers ComfyUI) ---
