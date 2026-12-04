@@ -31,6 +31,11 @@ RUN git clone --branch "${COMFYUI_VERSION}" --depth 1 \
     && uv pip install --no-cache-dir -r "${COMFY_HOME}/requirements.txt" \
     && uv pip install --no-cache-dir -r "${COMFY_HOME}/manager_requirements.txt"
 
+# Sur un volume global RunPod, les fichiers n'appartiennent pas à root : sans cette exception,
+# git refuse de travailler dans les dépôts du volume ("detected dubious ownership"), dont
+# comfyui-profiles et les custom nodes des profils.
+RUN git config --system --add safe.directory '*'
+
 # JupyterLab : accès fichiers/terminal/notebooks sur le pod, en plus de ComfyUI.
 RUN uv pip install --no-cache-dir jupyterlab
 
@@ -47,6 +52,11 @@ RUN find /opt/venv -type d -name "__pycache__" -prune -exec rm -rf {} +
 # l'image.
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
+
+# Version de l'image (tag git vX.Y.Z sans le v, sinon sha-<commit>), affichée au démarrage par
+# entrypoint.sh. En fin de Dockerfile : elle change à chaque build sans invalider le cache.
+ARG IMAGE_VERSION=dev
+ENV IMAGE_VERSION=${IMAGE_VERSION}
 
 EXPOSE 8188 8888 22
 

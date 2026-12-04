@@ -46,14 +46,31 @@ setup_ssh() {
 # Le contenu local éventuel (ex. models/configs/*.yaml ou input/example.png livrés par ComfyUI)
 # est d'abord copié sur le volume, sans écraser l'existant. Les fichiers vides "put_*_here" et
 # les liens symboliques (ancien schéma : un lien par sous-dossier de models/) sont ignorés.
-# Ni droits ni dates conservés (pas de cp -a) : un volume global RunPod refuse chmod et utime.
+# Copie en Python plutôt qu'avec cp : cp réapplique droits ou dates (selon ses options), ce
+# qu'un volume global RunPod refuse ; ici, ni chmod ni utime.
+copy_missing() {
+  python - "$1" "$2" <<'PY'
+import os, shutil, sys
+src, dst = sys.argv[1:3]
+for root, dirs, files in os.walk(src):
+    dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]
+    target = os.path.join(dst, os.path.relpath(root, src))
+    os.makedirs(target, exist_ok=True)
+    for name in files:
+        source, dest = os.path.join(root, name), os.path.join(target, name)
+        if (name.startswith("put_") and name.endswith("_here")) or os.path.islink(source) \
+                or os.path.lexists(dest):
+            continue
+        shutil.copyfile(source, dest)
+PY
+}
+
 link_to_volume() {
   local local_dir="$1" volume_dir="$2"
   [[ -L "$local_dir" ]] && return
   mkdir -p "$volume_dir"
   if [[ -d "$local_dir" ]]; then
-    find "$local_dir" -mindepth 1 -maxdepth 1 ! -name 'put_*_here' ! -type l \
-      -exec cp -r --update=none --no-preserve=mode,ownership,timestamps {} "${volume_dir}/" \;
+    copy_missing "$local_dir" "$volume_dir"
     find "$volume_dir" -mindepth 2 -maxdepth 2 -type f -empty -name 'put_*_here' -delete
     rm -rf "$local_dir"
   fi
@@ -240,6 +257,7 @@ persist_path() {
   fi
 }
 
+echo ">> Image runpod-comfy-blackwell ${IMAGE_VERSION:-dev} (ComfyUI $(git -C "$COMFY_HOME" describe --tags 2>/dev/null || echo '?'))"
 setup_ssh
 persist_path
 # Avant persist_env et JupyterLab : définit COMFY_PROFILES_NODES_STORE quand un volume est monté.

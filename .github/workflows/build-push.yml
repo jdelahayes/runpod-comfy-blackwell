@@ -1,8 +1,11 @@
 name: Build & push ComfyUI image
 
 on:
+  # Un tag vX.Y.Z publie l'image en :X.Y.Z et :X.Y ; un push sur main, en :latest. Les filtres
+  # paths ne s'appliquent pas aux tags.
   push:
     branches: [main]
+    tags: ["v*.*.*"]
     paths:
       - Dockerfile
       - entrypoint.sh
@@ -44,7 +47,12 @@ jobs:
         id: ref
         run: |
           echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
-          echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          # Version affichée au démarrage du pod : X.Y.Z pour un tag vX.Y.Z, sinon sha-<commit>.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=sha-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Résoudre BASE_IMAGE
         id: base
@@ -61,6 +69,22 @@ jobs:
           default="$(sed -n 's/^ARG COMFYUI_VERSION=//p' Dockerfile)"
           echo "value=${input:-$default}" >> "$GITHUB_OUTPUT"
           echo ">> ComfyUI ${input:-$default}"
+
+      # :X.Y.Z et :X.Y pour un tag ; :latest pour main seulement (latest suit main, pas le
+      # dernier tag) ; :sha-<commit> toujours. Labels OCI (version, révision, source) en plus.
+      - name: Tags et labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ steps.ref.outputs.owner }}/${{ env.IMAGE_NAME }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+          labels: |
+            comfyui.version=${{ steps.comfy.outputs.value }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -81,8 +105,8 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ steps.base.outputs.value }}
             COMFYUI_VERSION=${{ steps.comfy.outputs.value }}
-          tags: |
-            ghcr.io/${{ steps.ref.outputs.owner }}/${{ env.IMAGE_NAME }}:latest
-            ghcr.io/${{ steps.ref.outputs.owner }}/${{ env.IMAGE_NAME }}:sha-${{ steps.ref.outputs.sha_short }}
+            IMAGE_VERSION=${{ steps.ref.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

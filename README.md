@@ -176,8 +176,22 @@ Le déclenchement manuel ("Run workflow") accepte deux paramètres optionnels :
 Comme pour la base, rends le package GHCR public après le premier push (GitHub → Packages →
 Package settings → Change visibility), sinon RunPod ne pourra pas puller l'image.
 
-Tags publiés : `ghcr.io/<owner>/runpod-comfy-blackwell:latest` et `:sha-<commit-court>` — c'est
-directement la valeur à mettre dans `IMAGE` de `deploy/.env`.
+Tags publiés :
+- push sur `main` : `:latest` et `:sha-<commit-court>` ;
+- tag git `vX.Y.Z` : `:X.Y.Z`, `:X.Y` et `:sha-<commit-court>` (`:latest` suit `main`, pas le
+  dernier tag).
+
+C'est directement la valeur à mettre dans `IMAGE` de `deploy/.env` : `:X.Y.Z` pour une image
+figée, `:X.Y` pour suivre les correctifs, `:latest` pour suivre `main`.
+
+Publier une version :
+```bash
+git tag v1.0.1 && git push origin v1.0.1
+```
+
+La version de l'image (`IMAGE_VERSION`) est affichée en tête des logs du pod
+(`>> Image runpod-comfy-blackwell 1.0.1 (ComfyUI v0.47.2)`) ; la version de ComfyUI est aussi
+dans le label `comfyui.version` de l'image.
 
 ## Lancer un pod avec le CLI RunPod
 
