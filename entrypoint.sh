@@ -178,14 +178,14 @@ install_profiles_plugin() {
         echo ">> Échec de la mise à jour de comfyui-profiles : copie existante utilisée."
       fi
     else
-      rm -rf "${dest}.tmp"
-      init_repo "${dest}.tmp" "$repo"
-      if timeout 120 git -C "${dest}.tmp" fetch -q --depth 1 origin "$ref" \
-         && git -C "${dest}.tmp" checkout -q -f --detach FETCH_HEAD; then
+      # Cloné en place, sans dossier temporaire renommé ensuite : sur un volume global RunPod
+      # (GeeseFS, stockage objet), renommer un dossier tout juste écrit en recopie les fichiers
+      # et a perdu la dernière écriture de .git/HEAD. En cas d'échec, rien n'est gardé.
+      rm -rf "${dest}.tmp" "$dest"
+      init_repo "$dest" "$repo"
+      if ! { timeout 120 git -C "$dest" fetch -q --depth 1 origin "$ref" \
+             && git -C "$dest" checkout -q -f --detach FETCH_HEAD; }; then
         rm -rf "$dest"
-        mv "${dest}.tmp" "$dest"
-      else
-        rm -rf "${dest}.tmp"
         echo ">> Échec du clone de comfyui-profiles (${ref})."
       fi
     fi
