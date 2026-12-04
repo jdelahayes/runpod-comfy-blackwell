@@ -91,6 +91,11 @@ link_volume_dirs() {
   # Custom nodes des profils clonés sur le volume et liés dans custom_nodes/ (ceux de l'image,
   # de vrais dossiers dans custom_nodes/, ne sont jamais touchés par le gestionnaire).
   export COMFY_PROFILES_NODES_STORE="${COMFY_PROFILES_NODES_STORE:-${mount_point}/custom_nodes}"
+  # Téléchargements Hugging Face sur le disque du conteneur (comfyui-profiles >= 0.15.3) : écrits
+  # une seule fois sur le volume, au lieu d'y être renommés deux fois (sur un volume global
+  # RunPod, chaque renommage recopie tout le fichier). Un fichier trop gros pour le disque du
+  # conteneur (CONTAINER_DISK_GB) passe par models/.staging sur le volume, comme avant.
+  export COMFY_PROFILES_HF_STAGING="${COMFY_PROFILES_HF_STAGING:-/workspace/.hf-staging}"
   link_to_volume "${COMFY_HOME}/models" "$MODELS_VOLUME_DIR"
   link_to_volume "${COMFY_HOME}/input" "${mount_point}/input"
   link_to_volume "${COMFY_HOME}/output" "${mount_point}/output"
@@ -241,7 +246,7 @@ setup_jupyter() {
 persist_env() {
   for var in HF_TOKEN CIVITAI_TOKEN JUPYTER_TOKEN GDRIVE_ZIP_PASSWORD COMFY_HOME MODELS_VOLUME_DIR \
              COMFY_PROFILES COMFY_PROFILES_CONFIG COMFY_PROFILES_SEED COMFY_PROFILES_URL \
-             COMFY_PROFILES_NODES_STORE COMFYUI_PROFILES_REF; do
+             COMFY_PROFILES_NODES_STORE COMFY_PROFILES_HF_STAGING COMFYUI_PROFILES_REF; do
     if [[ -n "${!var:-}" ]]; then
       sed -i "/^${var}=/d" /etc/environment
       echo "${var}=${!var}" >> /etc/environment
