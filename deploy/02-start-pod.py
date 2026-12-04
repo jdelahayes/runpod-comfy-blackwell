@@ -16,8 +16,11 @@ PORTS = ["8188/http", "8888/http", "22/tcp"]
 def check_url(url, timeout=5):
     """Retourne le code HTTP final (suit les redirections, comme `curl -L`), ou None si
     injoignable (connexion refusée, timeout, ...)."""
+    # Le proxy RunPod (Cloudflare) répond 403 au User-Agent par défaut de urllib, comme l'API
+    # (voir lib.api) : sans en-tête, le pod semblait ne jamais répondre.
+    req = urllib.request.Request(url, headers={"User-Agent": "runpod-comfy-deploy"})
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status
     except urllib.error.HTTPError as e:
         return e.code
